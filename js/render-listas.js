@@ -60,7 +60,7 @@ function renderSugerencias(fecha, red, lista, sugerencias) {
       <button type="button" class="juntar-btn" onclick="pasarARed('${fecha}','${red.id}','${destino.id}',${s.ini},${s.fin},['${p.id}'])">${esc(p.nombre)} →</button>`).join('');
     return `
       <div class="juntar-aviso">
-        <div class="juntar-texto">⚠️ De ${aHora(s.ini)} a ${aHora(s.fin)} aquí solo ${n === 1 ? 'hay 1 persona' : `sois ${n}`} y en la ${destino.numero}ª red hay sitio. ¿Os pasáis a la ${destino.numero}ª red ${tramo}?</div>
+        <div class="juntar-texto">⚠️ De ${aHora(s.ini)} a ${aHora(s.fin)} aquí solo ${n === 1 ? 'hay 1 persona' : `sois ${n}`} y en la ${nombreRed(destino, lista.redes)} hay sitio. ¿Os pasáis ${tramo}?</div>
         <div class="juntar-botones">
           ${botones}
           ${n > 1 ? `<button type="button" class="juntar-btn todos" onclick="pasarARed('${fecha}','${red.id}','${destino.id}',${s.ini},${s.fin},${ids})">Pasar a todos</button>` : ''}
@@ -112,7 +112,7 @@ function renderRed(fecha, red, allMembers, lista, sugerencias) {
     <div class="red-card ${isClosed ? 'closed' : ''}">
       <div class="red-head">
         <div class="red-name-row">
-          <span class="red-number">${redFija ? 'Red del parque' : `${red.numero}ª red`}</span>
+          <span class="red-number">${redFija ? 'Red del parque' : `${ordinalEnTurno(red, lista.redes)}ª red`}</span>
           <span class="red-status ${isClosed ? 'closed-tag' : 'open'}">${estado}</span>
         </div>
         ${redFija ? '' : `<button class="delete-red" onclick="deleteRed('${fecha}','${red.id}')" title="Borrar red">✕</button>`}
@@ -473,7 +473,20 @@ function renderListView() {
       </div>`;
   } else {
     const sugerencias = sugerenciasJuntar(lista.redes);
-    redesHtml = lista.redes.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('');
+    const ordenadas = redesOrdenadas(lista.redes);
+    if (sedeInfo.redFija) {
+      redesHtml = ordenadas.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('');
+    } else {
+      // Bloques Mañana / Tarde (y "Sin horario" para redes antiguas), cada
+      // uno con sus redes ordenadas por hora y numeradas desde 1.
+      redesHtml = TURNOS.map(turno => {
+        const redes = ordenadas.filter(r => turnoRed(r) === turno.id);
+        if (!redes.length) return '';
+        return `
+          <div class="turno-titulo turno-${turno.id}">${turno.icono} ${turno.nombre}</div>
+          ${redes.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('')}`;
+      }).join('');
+    }
   }
 
   return `

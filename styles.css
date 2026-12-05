@@ -1709,3 +1709,18 @@ body { margin: 0; }
   .join-form .join-hora { flex: 1 1 0; min-width: 0; }
   .join-form .join-hora input[type="time"] { width: 100%; }
 }
+
+/* Bloques Mañana / Tarde en la lista del día */
+.turno-titulo {
+  font-family: 'Fraunces', serif;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--sea-deep);
+  margin: 22px 4px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.turno-titulo::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.turno-tarde { color: var(--coral); }
+.turno-sin { color: var(--ink); opacity: 0.6; font-size: 16px; }
