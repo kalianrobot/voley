@@ -69,7 +69,7 @@ async function borrarListaDoc(fecha) {
 }
 
 function openNewRedModal(fecha) {
-  newRedData = { fecha, nombre: '', balon: '', lineas: '' };
+  newRedData = { fecha, nombre: '', balon: '', lineas: '', horaInicio: '', horaFin: '' };
   showNewRedModal = true;
   render();
 }
@@ -79,50 +79,80 @@ function closeNewRedModal() {
   render();
 }
 
+// Texto para avisar de quién ha entrado desde la lista de espera.
+function textoPromovidos(promovidos, redFija) {
+  if (!promovidos.length) return '';
+  return ' ' + promovidos.map(p => {
+    const red = redFija ? 'la red' : `la ${p.redNumero}ª red`;
+    return `✅ ${p.nombre} entra en ${red}${p.desde ? ` desde las ${p.desde}` : ''}.`;
+  }).join(' ');
+}
+
 async function confirmNewRed() {
-  const { fecha, nombre, balon, lineas } = newRedData;
+  const { fecha, nombre, balon, lineas, horaInicio, horaFin } = newRedData;
   if (infoSede(fecha).redFija) return; // las sedes de red fija no admiten redes nuevas
   if (!nombre.trim() || !balon.trim() || !lineas.trim()) {
     alert('Debes indicar quién lleva la red, quién trae el balón y quién trae las líneas');
     return;
   }
+  if (aMin(horaInicio) == null || aMin(horaFin) == null) {
+    alert('Indica a qué hora empieza y a qué hora acaba la red');
+    return;
+  }
+  if (aMin(horaFin) <= aMin(horaInicio)) {
+    alert('La hora de fin tiene que ser posterior a la de inicio');
+    return;
+  }
 
   let nuevoNumero = 0;
+  let promovidos = [];
   await updateLista(fecha, prev => {
     nuevoNumero = prev.redes.length + 1;
-    const nuevaRed = newRed(nuevoNumero);
+    const nuevaRed = newRed(nuevoNumero, horaInicio, horaFin);
     nuevaRed.materiales.balon = balon;
     nuevaRed.materiales.lineas = lineas;
     nuevaRed.materiales.red = nombre;
-    const capacidad = capacityForRed(nuevaRed);
 
-    const esperaOrdenada = [...(prev.espera || [])].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    const aPromover = esperaOrdenada.slice(0, capacidad - 1);
-    const idsPromovidos = new Set(aPromover.map(p => p.id));
+    // Quien lleva el material viene desde el principio de la red.
+    const ahora = Date.now();
+    const nombres = [...new Set([nombre.trim(), balon.trim(), lineas.trim()])];
+    nuevaRed.jugadores = nombres.map((n, i) => ({ id: uid(), nombre: n, hora: horaInicio, ts: ahora + i, owner: DEVICE_ID }));
 
-    nuevaRed.jugadores = aPromover.slice();
-
-    const creador = { id: uid(), nombre, hora: '—', ts: Date.now(), owner: DEVICE_ID };
-    nuevaRed.jugadores.unshift(creador);
-
-    if (balon.trim() !== nombre && nuevaRed.jugadores.length < capacidad) {
-      nuevaRed.jugadores.push({ id: uid(), nombre: balon, hora: '—', ts: Date.now(), owner: DEVICE_ID });
-    }
-
-    if (lineas.trim() !== nombre && lineas.trim() !== balon && nuevaRed.jugadores.length < capacidad) {
-      nuevaRed.jugadores.push({ id: uid(), nombre: lineas, hora: '—', ts: Date.now(), owner: DEVICE_ID });
-    }
-
+    // La gente en espera entra si le cuadra el horario de la nueva red.
+    const r = reacomodar({ ...prev, redes: [...prev.redes, nuevaRed] });
+    promovidos = r.promovidos;
     return {
-      ...prev,
-      espera: (prev.espera || []).filter(p => !idsPromovidos.has(p.id)),
-      redes: [...prev.redes, nuevaRed],
-      historial: agregarHistorial(prev.historial, `🏐 ${nombre} creó la ${nuevoNumero}ª red`)
+      ...r.lista,
+      historial: agregarHistorial(prev.historial, `🏐 ${nombre} creó la ${nuevoNumero}ª red (${horaInicio}–${horaFin})`)
     };
   });
 
   showNewRedModal = false;
-  showNotify(`🏐 Nueva ${nuevoNumero}ª red abierta por ${nombre}. ¡Apuntaos aquí! ${urlParaFecha(fecha)}`);
+  showNotify(`🏐 Nueva ${nuevoNumero}ª red de ${horaInicio} a ${horaFin}, la lleva ${nombre}. ¡Apuntaos aquí! ${urlParaFecha(fecha)}${textoPromovidos(promovidos, false)}`);
+}
+
+// Cambiar el horario de una red. Quien quede fuera no se borra: se le marca
+// en la lista para que ajuste su hora.
+async function setHorarioRed(fecha, redId, campo, valor) {
+  const lista = getLista(fecha);
+  const red = lista && lista.redes.find(r => r.id === redId);
+  if (!red) return;
+  const nueva = { ...red, [campo]: valor || '' };
+  if (aMin(nueva.horaInicio) != null && aMin(nueva.horaFin) != null && aMin(nueva.horaFin) <= aMin(nueva.horaInicio)) {
+    alert('La hora de fin tiene que ser posterior a la de inicio');
+    render();
+    return;
+  }
+  let promovidos = [];
+  await updateLista(fecha, prev => {
+    const r = reacomodar({
+      ...prev,
+      redes: prev.redes.map(x => x.id === redId ? { ...x, [campo]: valor || '' } : x)
+    });
+    promovidos = r.promovidos;
+    return r.lista;
+  });
+  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
 }
 
 function sendConvocatoria(fecha) {
@@ -169,41 +199,141 @@ function setMaterial(fecha, redId, tipo, nombre) {
   }));
 }
 
-function joinRed(fecha, redId, nombre, hora) {
-  updateLista(fecha, prev => {
+// Apuntarse: a la red pedida si a esa hora hay hueco; si no, a otra red con
+// hueco a esa hora; si no, a la que deje entrar antes (entrada a medias,
+// esperando hasta que alguien se vaya); y si no, a la lista de espera.
+async function joinRed(fecha, redId, nombre, hora, horaFin) {
+  let resultado = null;
+  await updateLista(fecha, prev => {
     const entry = { id: uid(), nombre, hora, ts: Date.now(), owner: DEVICE_ID };
-    const red = prev.redes.find(r => r.id === redId);
-    if (red && red.jugadores.length < capacityForRed(red)) {
+    if (horaFin) entry.horaFin = horaFin;
+    const sitio = elegirRed(prev.redes, entry, redId);
+    if (sitio) {
+      if (sitio.desde) entry.desde = sitio.desde;
+      const red = prev.redes.find(r => r.id === sitio.redId);
+      resultado = { redNumero: red.numero, pedida: sitio.redId === redId, desde: sitio.desde };
       return {
         ...prev,
-        redes: prev.redes.map(r => r.id === redId
-          ? { ...r, jugadores: [...r.jugadores, entry] }
-          : r)
+        redes: prev.redes.map(r => r.id === sitio.redId ? { ...r, jugadores: [...r.jugadores, entry] } : r)
       };
     }
-    // Red llena: solo se admite pasar a la espera si NINGUNA red tiene hueco.
-    if (hayRedConHueco(prev.redes)) return prev;
-    return { ...prev, espera: [...(prev.espera || []), entry] };
+    resultado = { espera: true };
+    return { ...prev, espera: [...(prev.espera || []), { ...entry, redPreferida: redId }] };
   });
+  if (!resultado) return;
+  const redFija = infoSede(fecha).redFija;
+  const etiqueta = n => redFija ? 'la red' : `la ${n}ª red`;
+  if (resultado.espera) {
+    alert(`A esa hora no hay hueco en ninguna red. ${nombre} queda en la lista de espera y entrará en cuanto se libere un sitio a su hora.`);
+  } else if (resultado.desde) {
+    alert(`A las ${hora} ${etiqueta(resultado.redNumero)} está llena. ${nombre} entra desde las ${resultado.desde} (antes, en espera; si se libera un sitio antes, entra antes).`);
+  } else if (!resultado.pedida) {
+    alert(`A esa hora esa red está llena, pero hay hueco en ${etiqueta(resultado.redNumero)}: ${nombre} queda apuntado ahí.`);
+  }
+}
+
+// Cambiar la hora de llegada ('hora') o de salida ('horaFin') de alguien que
+// ya está en una red. Si a la nueva hora no cabe, no se cambia.
+async function updateHoraJugador(fecha, redId, entryId, campo, nuevaHora) {
+  const lista = getLista(fecha);
+  const red = lista && lista.redes.find(r => r.id === redId);
+  const p = red && red.jugadores.find(x => x.id === entryId);
+  if (!p) return;
+  const valor = nuevaHora || (campo === 'hora' ? '—' : '');
+  const nuevo = { ...p, [campo]: valor };
+  delete nuevo.desde;
+  const d = intervaloDeseado(red, nuevo);
+  if (d.fin <= d.ini) {
+    alert('La hora de salida tiene que ser posterior a la de llegada y estar dentro del horario de la red.');
+    render();
+    return;
+  }
+  const hueco = huecoPara(red, nuevo, entryId);
+  if (!hueco) {
+    alert('A esa hora la red ya está llena. Prueba otra hora u otra red.');
+    render();
+    return;
+  }
+  let promovidos = [];
+  await updateLista(fecha, prev => {
+    const r = reacomodar({
+      ...prev,
+      redes: prev.redes.map(x => x.id !== redId ? x : {
+        ...x,
+        jugadores: x.jugadores.map(j => {
+          if (j.id !== entryId) return j;
+          const q = { ...j, [campo]: valor };
+          if (!q.horaFin) delete q.horaFin;
+          if (hueco.desde) q.desde = hueco.desde; else delete q.desde;
+          return q;
+        })
+      })
+    });
+    promovidos = r.promovidos;
+    return r.lista;
+  });
+  if (hueco.desde) alert(`A esa hora la red está llena: entras desde las ${hueco.desde}.`);
+  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
 }
 
 function updateHora(fecha, redId, entryId, nuevaHora) {
-  const hora = nuevaHora || '—';
-  updateLista(fecha, prev => ({
-    ...prev,
-    redes: prev.redes.map(r => r.id !== redId ? r : {
-      ...r,
-      jugadores: r.jugadores.map(p => p.id === entryId ? { ...p, hora } : p)
-    })
-  }));
+  return updateHoraJugador(fecha, redId, entryId, 'hora', nuevaHora);
+}
+
+function updateHoraFin(fecha, redId, entryId, nuevaHora) {
+  return updateHoraJugador(fecha, redId, entryId, 'horaFin', nuevaHora);
+}
+
+async function updateHoraEsperaCampo(fecha, entryId, campo, nuevaHora) {
+  const valor = nuevaHora || (campo === 'hora' ? '—' : '');
+  let promovidos = [];
+  await updateLista(fecha, prev => {
+    const r = reacomodar({
+      ...prev,
+      espera: (prev.espera || []).map(p => {
+        if (p.id !== entryId) return p;
+        const q = { ...p, [campo]: valor };
+        if (!q.horaFin) delete q.horaFin;
+        return q;
+      })
+    });
+    promovidos = r.promovidos;
+    return r.lista;
+  });
+  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
 }
 
 function updateHoraEspera(fecha, entryId, nuevaHora) {
-  const hora = nuevaHora || '—';
-  updateLista(fecha, prev => ({
-    ...prev,
-    espera: (prev.espera || []).map(p => p.id === entryId ? { ...p, hora } : p)
-  }));
+  return updateHoraEsperaCampo(fecha, entryId, 'hora', nuevaHora);
+}
+
+function updateHoraFinEspera(fecha, entryId, nuevaHora) {
+  return updateHoraEsperaCampo(fecha, entryId, 'horaFin', nuevaHora);
+}
+
+// Juntar redes (ver sugerenciasJuntar): pasa a una persona, o a todas las de
+// la propuesta, a la otra red durante ese tramo.
+async function pasarARed(fecha, origenId, destinoId, ini, fin, personaIds) {
+  let pasados = [];
+  await updateLista(fecha, prev => {
+    let lista = prev;
+    pasados = [];
+    for (const id of personaIds) {
+      const origen = lista.redes.find(r => r.id === origenId);
+      const p = origen && origen.jugadores.find(x => x.id === id);
+      const nueva = p && pasarPersona(lista, origenId, destinoId, id, ini, fin);
+      if (nueva) { lista = nueva; pasados.push(p.nombre); }
+    }
+    if (!pasados.length) return prev;
+    const o = prev.redes.find(r => r.id === origenId);
+    const d = prev.redes.find(r => r.id === destinoId);
+    const r = reacomodar(lista);
+    return {
+      ...r.lista,
+      historial: agregarHistorial(prev.historial, `🔀 ${pasados.join(', ')} de la ${o.numero}ª a la ${d.numero}ª red de ${aHora(ini)} a ${aHora(fin)}`)
+    };
+  });
+  if (!pasados.length) alert('Ya no hay sitio en esa red para ese tramo.');
 }
 
 async function removeFromRed(fecha, redId, entryId) {
@@ -232,29 +362,18 @@ async function removeFromRed(fecha, redId, entryId) {
     ? `➖ ${nombre} se quitó de la ${red.numero}ª red`
     : `➖ Se quitó a ${nombre} de la ${red.numero}ª red`;
 
-  let nombrePromovido = null;
+  let promovidos = [];
   await updateLista(fecha, prev => {
-    const esperaOrdenada = [...(prev.espera || [])].sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    if (esperaOrdenada.length > 0) nombrePromovido = esperaOrdenada[0].nombre;
-    return {
+    const r = reacomodar({
       ...prev,
-      espera: esperaOrdenada.slice(1),
-      redes: prev.redes.map(r => {
-        if (r.id !== redId) return r;
-        const jugadores = r.jugadores.filter(e => e.id !== entryId);
-        if (esperaOrdenada.length > 0) jugadores.push(esperaOrdenada[0]);
-        return { ...r, jugadores };
-      }),
-      historial: agregarHistorial(prev.historial, textoHistorial)
-    };
+      redes: prev.redes.map(x => x.id !== redId ? x : { ...x, jugadores: x.jugadores.filter(e => e.id !== entryId) })
+    });
+    promovidos = r.promovidos;
+    return { ...r.lista, historial: agregarHistorial(prev.historial, textoHistorial) };
   });
 
   const etiquetaRed = infoSede(fecha).redFija ? 'la red' : `la ${red?.numero}ª red`;
-  let mensaje = `❌ ${nombre} se ha quitado de ${etiquetaRed} del ${descripcionLista(fecha)}.`;
-  if (nombrePromovido) {
-    mensaje += ` ✅ ${nombrePromovido} subió automáticamente de la lista de espera.`;
-  }
-  showNotify(mensaje);
+  showNotify(`❌ ${nombre} se ha quitado de ${etiquetaRed} del ${descripcionLista(fecha)}.${textoPromovidos(promovidos, infoSede(fecha).redFija)}`);
 }
 
 function removeFromEspera(fecha, entryId) {

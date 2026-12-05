@@ -12,6 +12,8 @@ function sanitizeLista(l) {
   const redes = redesRaw.map((r, i) => ({
     id: r.id || uid(),
     numero: r.numero || (i + 1),
+    horaInicio: typeof r.horaInicio === 'string' ? r.horaInicio : '',
+    horaFin: typeof r.horaFin === 'string' ? r.horaFin : '',
     materiales: {
       balon: (r.materiales && r.materiales.balon) || '',
       red: (r.materiales && r.materiales.red) || '',

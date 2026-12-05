@@ -65,15 +65,10 @@ function sedeDeClave(clave) {
 }
 function infoSede(clave) { return SEDES[sedeDeClave(clave)]; }
 
-const MAX_PER_RED = 6;
-const MAX_PER_RED_EXTRA = 4;
-
-function capacityForRed(red) {
-  return red.numero === 1 ? MAX_PER_RED : MAX_PER_RED_EXTRA;
-}
-
+// La capacidad y si una red está llena se calculan por franja horaria: ver
+// js/franjas.js (capacidadRed, redLlena).
 function hayRedConHueco(redes) {
-  return (redes || []).some(r => r.jugadores.length < capacityForRed(r));
+  return (redes || []).some(r => !redLlena(r));
 }
 
 // Usa window.location.origin (no una URL fija) para que el enlace del
@@ -121,7 +116,7 @@ let entradaPorEnlaceTorneo = false;
 let showNewListModal = false;
 let newListData = { fecha: null, sede: 'playa' }; // se inicializa en openNewListModal()
 let showNewRedModal = false;
-let newRedData = { fecha: null, nombre: '', balon: '', lineas: '' };
+let newRedData = { fecha: null, nombre: '', balon: '', lineas: '', horaInicio: '', horaFin: '' };
 let notifyMessage = null;
 let showHistorial = false;
 let showNewTorneoModal = false;
@@ -246,10 +241,12 @@ function emptyTorneo(datos) {
   };
 }
 
-function newRed(num) {
+function newRed(num, horaInicio = '', horaFin = '') {
   return {
     id: uid(),
     numero: num,
+    horaInicio,
+    horaFin,
     materiales: { balon: '', red: '', lineas: '' },
     jugadores: [],
     creatorOwner: DEVICE_ID
