@@ -1606,3 +1606,106 @@ body { margin: 0; }
 .tiempo-dia.viento-fuerte .tiempo-dia-viento,
 .tiempo-dia.viento-fuerte .tiempo-dia-rachas { color: var(--coral); opacity: 1; }
 .tiempo-vacio { font-size: 13px; color: var(--sea); margin-top: 10px; }
+
+/* ---------- Horario y ocupación por franjas de cada red ---------- */
+.red-horario {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px 0;
+  flex-wrap: wrap;
+}
+.red-horario-icon { font-size: 15px; }
+.red-horario-sep { font-size: 13px; opacity: 0.6; }
+.red-horario input[type="time"] {
+  font-family: 'Sora', sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sea-deep);
+  background: var(--sand);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  outline: none;
+  width: 104px;
+}
+.red-horario.sin-horario input[type="time"] { border-color: rgba(232,105,74,0.5); }
+.red-horario-falta { font-size: 12px; color: var(--coral); font-weight: 600; }
+.red-montar { padding: 8px 18px 0; font-size: 12.5px; color: var(--sea); font-weight: 600; }
+
+.red-ocupacion {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.tramo {
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(27,94,99,0.1);
+  color: var(--sea-deep);
+  white-space: nowrap;
+}
+.tramo-llena { background: rgba(232,105,74,0.14); color: var(--coral); }
+.tramo-pocos { background: rgba(176,134,66,0.16); color: var(--waiting); }
+.tramo-vacia { background: rgba(31,42,46,0.06); color: var(--ink); opacity: 0.6; }
+
+.juntar-aviso {
+  margin: 12px 18px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(176,134,66,0.12);
+  border: 1px dashed rgba(176,134,66,0.5);
+}
+.juntar-texto { font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
+.juntar-botones { display: flex; flex-wrap: wrap; gap: 6px; }
+.juntar-btn {
+  background: var(--paper);
+  border: 1px solid var(--sea);
+  color: var(--sea);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-family: 'Sora', sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.juntar-btn.todos { background: var(--sea); color: var(--paper); }
+
+.player-row.jugador .player-name { display: flex; flex-direction: column; }
+.player-nota { font-size: 11.5px; font-weight: 500; color: var(--waiting); }
+.player-nota.aviso { color: var(--coral); }
+.player-horas { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.player-horas-sep { font-size: 12px; opacity: 0.45; }
+.player-row.jugador .player-time-input { font-size: 15px; width: 104px; padding: 4px 6px; }
+.player-row.jugador .player-time-input.salida.vacia { color: rgba(31,42,46,0.35); background: rgba(31,42,46,0.04); }
+
+.join-hora { display: flex; flex-direction: column; gap: 2px; }
+.join-hora span { font-size: 10.5px; font-weight: 600; color: var(--sea); text-transform: uppercase; letter-spacing: 0.04em; }
+.join-form .join-hora input[type="time"] { width: 104px; }
+.join-form { align-items: flex-end; flex-wrap: wrap; }
+.join-form input[type="text"] { flex: 1 1 100%; }
+
+.waitlist-ayuda { font-size: 12px; opacity: 0.6; margin: -4px 0 6px; }
+
+.modal-horario { display: flex; align-items: center; gap: 8px; }
+.modal-horario input[type="time"] {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-family: 'Sora', sans-serif;
+  font-size: 16px;
+  outline: none;
+  background: var(--sand);
+}
+
+@media (max-width: 480px) {
+  .player-row.jugador { flex-wrap: wrap; row-gap: 6px; }
+  .player-row.jugador .player-name { flex: 1 1 60%; }
+  .player-row.jugador .player-horas { width: 100%; padding-left: 26px; }
+  .join-form .join-hora { flex: 1 1 0; min-width: 0; }
+  .join-form .join-hora input[type="time"] { width: 100%; }
+}

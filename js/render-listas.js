@@ -19,52 +19,108 @@ function renderMaterialChip(fecha, redId, icon, label, tipo, value, options) {
   `;
 }
 
-function renderRed(fecha, red, allMembers, hayHuecoEnOtraRed) {
+// Horario de la red, editable. Las redes antiguas no tienen: se avisa.
+function renderHorarioRed(fecha, red) {
+  const sinHorario = !tieneHorario(red);
+  const montar = primeraHoraConGente(red);
+  const v = ventanaRed(red);
+  const avisoMontar = (!sinHorario && montar != null && montar > v.ini && !infoSede(fecha).redFija)
+    ? `<div class="red-montar">🥅 Hasta las ${aHora(montar)} no hay nadie: se monta a esa hora</div>` : '';
+  return `
+    <div class="red-horario ${sinHorario ? 'sin-horario' : ''}">
+      <span class="red-horario-icon">🕐</span>
+      <input type="time" lang="es" value="${esc(red.horaInicio || '')}" onchange="setHorarioRed('${fecha}','${red.id}','horaInicio', this.value)" aria-label="Empieza" />
+      <span class="red-horario-sep">a</span>
+      <input type="time" lang="es" value="${esc(red.horaFin || '')}" onchange="setHorarioRed('${fecha}','${red.id}','horaFin', this.value)" aria-label="Acaba" />
+      ${sinHorario ? '<span class="red-horario-falta">Pon el horario de la red</span>' : ''}
+    </div>
+    ${avisoMontar}`;
+}
+
+// Barra de ocupación por tramos: "10:30–12:00 · 2/6".
+function renderOcupacion(red) {
+  if (!tieneHorario(red)) return '';
+  const cap = capacidadRed(red);
+  const chips = tramosRed(red).map(t => {
+    const clase = t.n >= cap ? 'llena' : (t.n === 0 ? 'vacia' : (t.n < MINIMO_RED ? 'pocos' : 'ok'));
+    return `<span class="tramo tramo-${clase}">${aHora(t.ini)}–${aHora(t.fin)} · <b>${t.n}/${cap}</b></span>`;
+  }).join('');
+  return `<div class="red-ocupacion">${chips}</div>`;
+}
+
+// Propuestas de juntarse con otra red (ver sugerenciasJuntar en franjas.js).
+function renderSugerencias(fecha, red, lista, sugerencias) {
+  return sugerencias.filter(s => s.origenId === red.id).map(s => {
+    const destino = lista.redes.find(r => r.id === s.destinoId);
+    const personas = s.personas.map(id => red.jugadores.find(p => p.id === id)).filter(Boolean);
+    const n = personas.length;
+    const ids = JSON.stringify(s.personas).replace(/"/g, '&quot;');
+    const tramo = `de ${aHora(s.ini)} a ${aHora(s.fin)}`;
+    const botones = personas.map(p => `
+      <button type="button" class="juntar-btn" onclick="pasarARed('${fecha}','${red.id}','${destino.id}',${s.ini},${s.fin},['${p.id}'])">${esc(p.nombre)} →</button>`).join('');
+    return `
+      <div class="juntar-aviso">
+        <div class="juntar-texto">⚠️ De ${aHora(s.ini)} a ${aHora(s.fin)} aquí solo ${n === 1 ? 'hay 1 persona' : `sois ${n}`} y en la ${destino.numero}ª red hay sitio. ¿Os pasáis a la ${destino.numero}ª red ${tramo}?</div>
+        <div class="juntar-botones">
+          ${botones}
+          ${n > 1 ? `<button type="button" class="juntar-btn todos" onclick="pasarARed('${fecha}','${red.id}','${destino.id}',${s.ini},${s.fin},${ids})">Pasar a todos</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function renderRed(fecha, red, allMembers, lista, sugerencias) {
   // En las sedes de red fija (Echevarri) la red ya está puesta: solo se apunta
   // quién trae balón y líneas, y la red ni se nombra como "1ª" ni se borra.
   const redFija = infoSede(fecha).redFija;
-  const capacidad = capacityForRed(red);
-  const isClosed = red.jugadores.length >= capacidad;
-  const slotsLeft = capacidad - red.jugadores.length;
-  const bloqueadaPorHuecos = isClosed && hayHuecoEnOtraRed;
+  const isClosed = redLlena(red);
+  const sinHorario = !tieneHorario(red);
+  const huecosLibres = capacidadRed(red) - red.jugadores.length;
 
-  let playersHtml = '';
-  for (let i = 0; i < capacidad; i++) {
-    const p = red.jugadores[i];
-    if (p) {
-      const removeBtn = puedeGestionarRed(red, p)
-        ? `<button class="player-remove" onclick="removeFromRed('${fecha}','${red.id}','${p.id}')" title="Quitar">✕</button>`
-        : '';
-      playersHtml += `
-        <div class="player-row">
-          <span class="player-slot-num">${i + 1}</span>
-          <span class="player-name">${esc(p.nombre)}</span>
-          <input type="time" lang="es" class="player-time-input" value="${esc(p.hora === '—' ? '' : p.hora)}" onchange="updateHora('${fecha}','${red.id}','${p.id}', this.value)" />
+  const ordenados = red.jugadores.slice().sort((a, b) =>
+    intervaloOcupado(red, a).ini - intervaloOcupado(red, b).ini || (a.ts || 0) - (b.ts || 0));
+  const playersHtml = ordenados.map((p, i) => {
+    const removeBtn = puedeGestionarRed(red, p)
+      ? `<button class="player-remove" onclick="removeFromRed('${fecha}','${red.id}','${p.id}')" title="Quitar">✕</button>`
+      : '';
+    const d = intervaloDeseado(red, p);
+    let nota = '';
+    if (d.fin <= d.ini) nota = '<span class="player-nota aviso">Fuera del horario de la red: cambia tu hora</span>';
+    else if (p.desde) nota = `<span class="player-nota">En espera hasta las ${esc(p.desde)}</span>`;
+    return `
+      <div class="player-row jugador">
+        <span class="player-slot-num">${i + 1}</span>
+        <span class="player-name">${esc(p.nombre)}${nota}</span>
+        <span class="player-horas">
+          <input type="time" lang="es" class="player-time-input" value="${esc(p.hora === '—' ? '' : p.hora)}" onchange="updateHora('${fecha}','${red.id}','${p.id}', this.value)" aria-label="Llega" />
+          <span class="player-horas-sep">→</span>
+          <input type="time" lang="es" class="player-time-input salida ${p.horaFin ? '' : 'vacia'}" value="${esc(p.horaFin || '')}" onchange="updateHoraFin('${fecha}','${red.id}','${p.id}', this.value)" aria-label="Se va" title="Hora a la que te vas (vacío: hasta el final)" />
           ${removeBtn}
-        </div>`;
-    } else {
-      playersHtml += `<div class="empty-slot">${i + 1}. libre</div>`;
-    }
-  }
+        </span>
+      </div>`;
+  }).join('');
 
   const nameInputId = `name-${red.id}`;
   const timeInputId = `time-${red.id}`;
-  const placeholder = bloqueadaPorHuecos
-    ? 'Red llena, únete a una red con hueco'
-    : (isClosed ? 'Tu nombre (lista de espera)' : 'Tu nombre');
-  const btnLabel = isClosed ? 'A la espera' : 'Apuntarme';
+  const timeFinInputId = `timefin-${red.id}`;
+  let estado;
+  if (isClosed) estado = 'Cerrada';
+  else if (sinHorario) estado = `${huecosLibres} libre${huecosLibres !== 1 ? 's' : ''}`;
+  else estado = 'Con hueco';
 
   return `
     <div class="red-card ${isClosed ? 'closed' : ''}">
       <div class="red-head">
         <div class="red-name-row">
           <span class="red-number">${redFija ? 'Red del parque' : `${red.numero}ª red`}</span>
-          <span class="red-status ${isClosed ? 'closed-tag' : 'open'}">
-            ${isClosed ? 'Cerrada' : `${slotsLeft} libre${slotsLeft !== 1 ? 's' : ''}`}
-          </span>
+          <span class="red-status ${isClosed ? 'closed-tag' : 'open'}">${estado}</span>
         </div>
         ${redFija ? '' : `<button class="delete-red" onclick="deleteRed('${fecha}','${red.id}')" title="Borrar red">✕</button>`}
       </div>
+
+      ${renderHorarioRed(fecha, red)}
+      ${renderOcupacion(red)}
+      ${renderSugerencias(fecha, red, lista, sugerencias)}
 
       <div class="materials-row">
         ${renderMaterialChip(fecha, red.id, '🏐', 'Balón', 'balon', red.materiales.balon, allMembers)}
@@ -73,13 +129,14 @@ function renderRed(fecha, red, allMembers, hayHuecoEnOtraRed) {
       </div>
 
       <div class="players-list">
-        ${playersHtml}
+        ${playersHtml || '<div class="empty-slot">Todavía no hay nadie</div>'}
       </div>
 
       <div class="join-form">
-        <input type="text" id="${nameInputId}" placeholder="${placeholder}" maxlength="30" ${bloqueadaPorHuecos ? 'disabled' : ''} onkeydown="if(event.key==='Enter'){event.preventDefault(); handleJoinClick('${fecha}','${red.id}','${nameInputId}','${timeInputId}');}" />
-        <input type="time" lang="es" id="${timeInputId}" ${bloqueadaPorHuecos ? 'disabled' : ''} />
-        <button class="join-btn" type="button" ${bloqueadaPorHuecos ? 'disabled' : ''} onclick="handleJoinClick('${fecha}','${red.id}','${nameInputId}','${timeInputId}')">${bloqueadaPorHuecos ? 'Red llena' : btnLabel}</button>
+        <input type="text" id="${nameInputId}" placeholder="Tu nombre" maxlength="30" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleJoinClick('${fecha}','${red.id}','${nameInputId}','${timeInputId}','${timeFinInputId}');}" />
+        <label class="join-hora"><span>Llego</span><input type="time" lang="es" id="${timeInputId}" /></label>
+        <label class="join-hora"><span>Me voy</span><input type="time" lang="es" id="${timeFinInputId}" /></label>
+        <button class="join-btn" type="button" onclick="handleJoinClick('${fecha}','${red.id}','${nameInputId}','${timeInputId}','${timeFinInputId}')">Apuntarme</button>
       </div>
     </div>
   `;
@@ -90,13 +147,18 @@ function renderEsperaGlobal(fecha, lista) {
   if (espera.length === 0) return '';
   return `
     <div class="waitlist-global">
-      <div class="waitlist-title">⏳ Lista de espera general (${espera.length})</div>
+      <div class="waitlist-title">⏳ Lista de espera (${espera.length})</div>
+      <div class="waitlist-ayuda">Entran solos, por orden de apuntado, en cuanto hay hueco a su hora.</div>
       ${espera.map((p, i) => `
-        <div class="waitlist-row">
+        <div class="waitlist-row player-row jugador">
           <span class="player-slot-num">${i + 1}</span>
           <span class="player-name">${esc(p.nombre)}</span>
-          <input type="time" lang="es" class="player-time-input" value="${esc(p.hora === '—' ? '' : p.hora)}" onchange="updateHoraEspera('${fecha}','${p.id}', this.value)" />
-          ${puedeGestionarEspera(lista, p) ? `<button class="player-remove" onclick="removeFromEspera('${fecha}','${p.id}')" title="Quitar">✕</button>` : ''}
+          <span class="player-horas">
+            <input type="time" lang="es" class="player-time-input" value="${esc(p.hora === '—' ? '' : p.hora)}" onchange="updateHoraEspera('${fecha}','${p.id}', this.value)" aria-label="Llega" />
+            <span class="player-horas-sep">→</span>
+            <input type="time" lang="es" class="player-time-input salida ${p.horaFin ? '' : 'vacia'}" value="${esc(p.horaFin || '')}" onchange="updateHoraFinEspera('${fecha}','${p.id}', this.value)" aria-label="Se va" />
+            ${puedeGestionarEspera(lista, p) ? `<button class="player-remove" onclick="removeFromEspera('${fecha}','${p.id}')" title="Quitar">✕</button>` : ''}
+          </span>
         </div>
       `).join('')}
     </div>
@@ -123,9 +185,25 @@ function renderHistorial(lista) {
   `;
 }
 
-function handleJoinClick(fecha, redId, nameInputId, timeInputId) {
-  const nameInput = document.getElementById(nameInputId);
+function leerHoras(timeInputId, timeFinInputId) {
   const timeInput = document.getElementById(timeInputId);
+  const finInput = document.getElementById(timeFinInputId);
+  const hora = timeInput ? timeInput.value : '';
+  const horaFin = finInput ? finInput.value : '';
+  if (!hora) {
+    alert('Pon a qué hora llegas. La hora de salida es opcional (vacía: hasta que acabe la red).');
+    if (timeInput) timeInput.focus();
+    return null;
+  }
+  if (horaFin && aMin(horaFin) <= aMin(hora)) {
+    alert('La hora a la que te vas tiene que ser posterior a la de llegada.');
+    return null;
+  }
+  return { hora, horaFin, limpiar: () => { if (timeInput) timeInput.value = ''; if (finInput) finInput.value = ''; } };
+}
+
+function handleJoinClick(fecha, redId, nameInputId, timeInputId, timeFinInputId) {
+  const nameInput = document.getElementById(nameInputId);
   if (!nameInput) {
     console.error('No se encontro el input de nombre', nameInputId);
     return;
@@ -135,36 +213,36 @@ function handleJoinClick(fecha, redId, nameInputId, timeInputId) {
     nameInput.focus();
     return;
   }
-  const hora = (timeInput && timeInput.value) || '—';
-  joinRed(fecha, redId, nombre, hora);
+  const horas = leerHoras(timeInputId, timeFinInputId);
+  if (!horas) return;
+  joinRed(fecha, redId, nombre, horas.hora, horas.horaFin);
   nameInput.value = '';
-  if (timeInput) timeInput.value = '';
+  horas.limpiar();
 }
 
-function handleJoinEspera(fecha, nameInputId, timeInputId) {
+function handleJoinEspera(fecha, nameInputId, timeInputId, timeFinInputId) {
   const nameInput = document.getElementById(nameInputId);
-  const timeInput = document.getElementById(timeInputId);
   if (!nameInput) return;
   const nombre = nameInput.value.trim();
   if (!nombre) {
     nameInput.focus();
     return;
   }
-  const hora = (timeInput && timeInput.value) || '—';
-  updateLista(fecha, prev => ({
-    ...prev,
-    espera: [...(prev.espera || []), { id: uid(), nombre, hora, ts: Date.now(), owner: DEVICE_ID }]
-  }));
+  const horas = leerHoras(timeInputId, timeFinInputId);
+  if (!horas) return;
+  const entry = { id: uid(), nombre, hora: horas.hora, ts: Date.now(), owner: DEVICE_ID };
+  if (horas.horaFin) entry.horaFin = horas.horaFin;
+  updateLista(fecha, prev => ({ ...prev, espera: [...(prev.espera || []), entry] }));
   nameInput.value = '';
-  if (timeInput) timeInput.value = '';
+  horas.limpiar();
   showNotify(`✅ ${nombre} se ha apuntado a la lista de espera del ${descripcionLista(fecha)}.`);
 }
 
 /* ---------- Render: calendario ---------- */
 
-// Una bolita por red: 🔴 llena, 🟢 con hueco.
+// Una bolita por red: 🔴 llena a todas horas, 🟢 con hueco a alguna hora.
 function indicadoresRedes(lista) {
-  return (lista.redes || []).map(red => red.jugadores.length >= capacityForRed(red) ? '🔴' : '🟢');
+  return (lista.redes || []).map(red => redLlena(red) ? '🔴' : '🟢');
 }
 
 function renderCalendar() {
@@ -298,10 +376,18 @@ function renderNewRedModal() {
     <div class="modal-overlay" onclick="if(event.target===this) closeNewRedModal()">
       <div class="modal-box">
         <h3 class="modal-title">Nueva red</h3>
-        <p style="font-size:12px; color:var(--sea); margin:-6px 0 14px;">Puedes poner una persona distinta para cada cosa; las tres se añaden a la lista.</p>
+        <p style="font-size:12px; color:var(--sea); margin:-6px 0 14px;">Puedes poner una persona distinta para cada cosa; las tres se añaden a la lista desde la hora de inicio.</p>
         <div style="margin-bottom: 12px;">
           <label style="font-size:12px; font-weight:600; color:var(--sea); display:block; margin-bottom:4px;">Red (quien la lleva)</label>
           <input type="text" id="red-nombre" placeholder="Tu nombre" maxlength="30" style="width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-family:'Sora',sans-serif; font-size:14px; outline:none; background:var(--sand);" />
+        </div>
+        <div style="margin-bottom: 12px;">
+          <label style="font-size:12px; font-weight:600; color:var(--sea); display:block; margin-bottom:4px;">Horario de la red</label>
+          <div class="modal-horario">
+            <input type="time" lang="es" id="red-hora-inicio" aria-label="Empieza" />
+            <span>a</span>
+            <input type="time" lang="es" id="red-hora-fin" aria-label="Acaba" />
+          </div>
         </div>
         <div style="margin-bottom: 12px;">
           <label style="font-size:12px; font-weight:600; color:var(--sea); display:block; margin-bottom:4px;">Balón (quien lo lleva)</label>
@@ -313,7 +399,7 @@ function renderNewRedModal() {
         </div>
         <div class="modal-actions">
           <button class="modal-btn cancel" onclick="closeNewRedModal()">Cancelar</button>
-          <button class="modal-btn confirm" onclick="newRedData.nombre = document.getElementById('red-nombre').value; newRedData.balon = document.getElementById('red-balon').value; newRedData.lineas = document.getElementById('red-lineas').value; confirmNewRed();">Crear red</button>
+          <button class="modal-btn confirm" onclick="newRedData.nombre = document.getElementById('red-nombre').value; newRedData.balon = document.getElementById('red-balon').value; newRedData.lineas = document.getElementById('red-lineas').value; newRedData.horaInicio = document.getElementById('red-hora-inicio').value; newRedData.horaFin = document.getElementById('red-hora-fin').value; confirmNewRed();">Crear red</button>
         </div>
       </div>
     </div>
@@ -379,14 +465,15 @@ function renderListView() {
       <div style="margin-top: 24px; padding: 16px; background: rgba(27,94,99,0.06); border-radius: 14px; border: 2px dashed rgba(27,94,99,0.3);">
         <div style="font-size: 13px; font-weight: 600; color: var(--sea); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.05em;">O apúntate a la lista de espera</div>
         <div class="join-form" style="padding: 0;">
-          <input type="text" id="espera-nombre" placeholder="Tu nombre" maxlength="30" style="flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-family:'Sora',sans-serif; font-size: 14px; outline: none; background: var(--sand);" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleJoinEspera('${fecha}','espera-nombre','espera-hora');}" />
-          <input type="time" lang="es" id="espera-hora" style="border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-family:'Sora',sans-serif; font-size: 14px; outline: none; background: var(--sand); width: 100px;" />
-          <button class="join-btn" type="button" onclick="handleJoinEspera('${fecha}','espera-nombre','espera-hora')" style="flex-shrink: 0;">Apuntarme</button>
+          <input type="text" id="espera-nombre" placeholder="Tu nombre" maxlength="30" style="flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-family:'Sora',sans-serif; font-size: 14px; outline: none; background: var(--sand);" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleJoinEspera('${fecha}','espera-nombre','espera-hora','espera-hora-fin');}" />
+          <label class="join-hora"><span>Llego</span><input type="time" lang="es" id="espera-hora" /></label>
+          <label class="join-hora"><span>Me voy</span><input type="time" lang="es" id="espera-hora-fin" /></label>
+          <button class="join-btn" type="button" onclick="handleJoinEspera('${fecha}','espera-nombre','espera-hora','espera-hora-fin')" style="flex-shrink: 0;">Apuntarme</button>
         </div>
       </div>`;
   } else {
-    const hayHuecos = hayRedConHueco(lista.redes);
-    redesHtml = lista.redes.map(red => renderRed(fecha, red, allMembers, hayHuecos)).join('');
+    const sugerencias = sugerenciasJuntar(lista.redes);
+    redesHtml = lista.redes.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('');
   }
 
   return `
