@@ -323,6 +323,26 @@ function updateHoraFinEspera(fecha, entryId, nuevaHora) {
   return updateHoraEsperaCampo(fecha, entryId, 'horaFin', nuevaHora);
 }
 
+// Quien está apuntado a una hora fuera del horario de su red se pasa entero
+// a la red que le cuadra (ver cambiosDeRed).
+async function moverARed(fecha, origenId, destinoId, personaId) {
+  let movido = null;
+  await updateLista(fecha, prev => {
+    const p = (prev.redes.find(r => r.id === origenId) || { jugadores: [] }).jugadores.find(x => x.id === personaId);
+    const nueva = moverPersona(prev, origenId, destinoId, personaId);
+    if (!nueva) return prev;
+    movido = p.nombre;
+    const o = prev.redes.find(r => r.id === origenId);
+    const d = prev.redes.find(r => r.id === destinoId);
+    const r = reacomodar(nueva);
+    return {
+      ...r.lista,
+      historial: agregarHistorial(prev.historial, `🔀 ${p.nombre} se cambió de ${etiquetaRed(fecha, o, prev.redes)} a ${etiquetaRed(fecha, d, prev.redes)}`)
+    };
+  });
+  if (!movido) alert('Ya no hay sitio en esa red a esa hora.');
+}
+
 // Juntar redes (ver sugerenciasJuntar): pasa a una persona, o a todas las de
 // la propuesta, a la otra red durante ese tramo.
 async function pasarARed(fecha, origenId, destinoId, ini, fin, personaIds) {
