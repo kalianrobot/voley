@@ -69,7 +69,7 @@ function renderSugerencias(fecha, red, lista, sugerencias) {
   }).join('');
 }
 
-function renderRed(fecha, red, allMembers, lista, sugerencias) {
+function renderRed(fecha, red, allMembers, lista, sugerencias, cambios) {
   // En las sedes de red fija (Echevarri) la red ya está puesta: solo se apunta
   // quién trae balón y líneas, y la red ni se nombra como "1ª" ni se borra.
   const redFija = infoSede(fecha).redFija;
@@ -85,7 +85,15 @@ function renderRed(fecha, red, allMembers, lista, sugerencias) {
       : '';
     const d = intervaloDeseado(red, p);
     let nota = '';
-    if (d.fin <= d.ini) nota = '<span class="player-nota aviso">Fuera del horario de la red: cambia tu hora</span>';
+    const cambio = (cambios || []).find(c => c.personaId === p.id && c.origenId === red.id);
+    if (cambio) {
+      const destino = lista.redes.find(r => r.id === cambio.destinoId);
+      const texto = `Llega a las ${esc(p.hora)} y esta red es de ${esc(red.horaInicio)} a ${esc(red.horaFin)}`;
+      nota = destino
+        ? `<span class="player-nota aviso">${texto}.</span>
+           <button type="button" class="juntar-btn cambio-red" onclick="moverARed('${fecha}','${red.id}','${destino.id}','${p.id}')">Pasar a la ${esc(nombreRed(destino, lista.redes))} →</button>`
+        : `<span class="player-nota aviso">${texto}: cambia la hora o apúntate en otra red.</span>`;
+    } else if (d.fin <= d.ini) nota = '<span class="player-nota aviso">Fuera del horario de la red: cambia tu hora</span>';
     else if (p.desde) nota = `<span class="player-nota">En espera hasta las ${esc(p.desde)}</span>`;
     return `
       <div class="player-row jugador">
@@ -473,9 +481,10 @@ function renderListView() {
       </div>`;
   } else {
     const sugerencias = sugerenciasJuntar(lista.redes);
+    const cambios = cambiosDeRed(lista.redes);
     const ordenadas = redesOrdenadas(lista.redes);
     if (sedeInfo.redFija) {
-      redesHtml = ordenadas.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('');
+      redesHtml = ordenadas.map(red => renderRed(fecha, red, allMembers, lista, sugerencias, cambios)).join('');
     } else {
       // Bloques Mañana / Tarde (y "Sin horario" para redes antiguas), cada
       // uno con sus redes ordenadas por hora y numeradas desde 1.
@@ -484,7 +493,7 @@ function renderListView() {
         if (!redes.length) return '';
         return `
           <div class="turno-titulo turno-${turno.id}">${turno.icono} ${turno.nombre}</div>
-          ${redes.map(red => renderRed(fecha, red, allMembers, lista, sugerencias)).join('')}`;
+          ${redes.map(red => renderRed(fecha, red, allMembers, lista, sugerencias, cambios)).join('')}`;
       }).join('');
     }
   }

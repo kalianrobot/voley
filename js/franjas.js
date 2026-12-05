@@ -186,7 +186,14 @@ function huecoPara(red, p, excluirId) {
 // deje entrar antes (entrada parcial). null = a la lista de espera.
 function elegirRed(redes, p, redPreferidaId) {
   const ordenadas = redesOrdenadas(redes);
-  const orden = [...ordenadas.filter(r => r.id === redPreferidaId), ...ordenadas.filter(r => r.id !== redPreferidaId)];
+  const preferidaPrimero = [...ordenadas.filter(r => r.id === redPreferidaId), ...ordenadas.filter(r => r.id !== redPreferidaId)];
+  // Antes que nada, las redes abiertas a la hora a la que llega: no tiene
+  // sentido meter a alguien de las 11:00 en una red que empieza a las 15:00
+  // si hay otra en la que cabe a su hora.
+  const orden = [
+    ...preferidaPrimero.filter(r => !fueraDeHorario(r, p)),
+    ...preferidaPrimero.filter(r => fueraDeHorario(r, p))
+  ];
   for (const red of orden) {
     const h = huecoPara(red, p);
     if (h && h.desde == null) return { redId: red.id, desde: null };
@@ -287,6 +294,58 @@ function sugerenciasJuntar(redes) {
   return juntas;
 }
 
+// ¿La hora de llegada de la persona cae fuera del horario de su red? (p. ej.
+// apuntada a las 11:00 en una red que empieza a las 15:00). Sin hora no cuenta.
+function fueraDeHorario(red, p) {
+  if (!tieneHorario(red)) return false;
+  const h = aMin(p.hora);
+  if (h == null) return false;
+  const v = ventanaRed(red);
+  return h < v.ini || h >= v.fin;
+}
+
+// Para quien está fuera del horario de su red: otra red en la que, a su
+// hora, quepa entera. Devuelve {personaId, origenId, destinoId|null}; con
+// destinoId null es que no hay ninguna otra red que le cuadre.
+function cambiosDeRed(redes) {
+  const res = [];
+  for (const A of redes) {
+    for (const p of A.jugadores) {
+      if (!fueraDeHorario(A, p)) continue;
+      const h = aMin(p.hora);
+      const destino = redesOrdenadas(redes).find(B => {
+        if (B.id === A.id || !tieneHorario(B)) return false;
+        const v = ventanaRed(B);
+        if (h < v.ini || h >= v.fin) return false;
+        const hueco = huecoPara(B, conDesde(p, null));
+        return hueco && hueco.desde == null;
+      });
+      res.push({ personaId: p.id, origenId: A.id, destinoId: destino ? destino.id : null });
+    }
+  }
+  return res;
+}
+
+// Mueve a una persona entera de una red a otra (con su hora y su orden de
+// apuntado). null si en la de destino no cabe.
+function moverPersona(lista, origenId, destinoId, personaId) {
+  const origen = lista.redes.find(r => r.id === origenId);
+  const destino = lista.redes.find(r => r.id === destinoId);
+  const p = origen && origen.jugadores.find(x => x.id === personaId);
+  if (!p || !destino) return null;
+  const limpio = conDesde(p, null);
+  const hueco = huecoPara(destino, limpio);
+  if (!hueco || hueco.desde != null) return null;
+  return {
+    ...lista,
+    redes: lista.redes.map(r => {
+      if (r.id === origenId) return { ...r, jugadores: r.jugadores.filter(x => x.id !== personaId) };
+      if (r.id === destinoId) return { ...r, jugadores: [...r.jugadores, limpio] };
+      return r;
+    })
+  };
+}
+
 // Pasa a una persona de la red origen a la destino durante [ini, fin).
 // Lo que juega fuera de ese tramo se queda en la red origen.
 function pasarPersona(lista, origenId, destinoId, personaId, ini, fin) {
@@ -329,6 +388,6 @@ if (typeof module !== 'undefined') {
   module.exports = {
     CAPACIDAD_RED, MINIMO_RED, TURNOS, turnoRed, redesOrdenadas, nombreRed, aMin, aHora, ventanaRed, tieneHorario, intervaloDeseado,
     intervaloOcupado, ocupacionMaxima, cabe, tramosRed, redLlena, primeraHoraConGente,
-    huecoPara, elegirRed, reacomodar, sugerenciasJuntar, pasarPersona
+    huecoPara, elegirRed, reacomodar, sugerenciasJuntar, pasarPersona, fueraDeHorario, cambiosDeRed, moverPersona
   };
 }
