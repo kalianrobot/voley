@@ -38,6 +38,42 @@ function aHora(min) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+// Mañana / tarde: según la hora a la que empieza la red. Dentro de cada turno
+// las redes se ordenan por hora de inicio y se numeran (1ª de mañana, 1ª de
+// tarde...). `numero` sigue guardado en los datos, pero solo para desempatar.
+const CORTE_TARDE = 14 * 60;
+const TURNOS = [
+  { id: 'manana', nombre: 'Mañana', icono: '☀️', texto: 'de mañana' },
+  { id: 'tarde', nombre: 'Tarde', icono: '🌇', texto: 'de tarde' },
+  { id: 'sin', nombre: 'Sin horario', icono: '🕐', texto: 'sin horario' }
+];
+
+function turnoRed(red) {
+  const ini = aMin(red && red.horaInicio);
+  if (ini == null || aMin(red && red.horaFin) == null) return 'sin';
+  return ini < CORTE_TARDE ? 'manana' : 'tarde';
+}
+
+function redesOrdenadas(redes) {
+  const orden = id => TURNOS.findIndex(t => t.id === id);
+  return [...(redes || [])].sort((a, b) =>
+    orden(turnoRed(a)) - orden(turnoRed(b)) ||
+    (aMin(a.horaInicio) ?? 0) - (aMin(b.horaInicio) ?? 0) ||
+    (a.numero || 0) - (b.numero || 0));
+}
+
+// Posición de la red dentro de su turno (1, 2...).
+function ordinalEnTurno(red, redes) {
+  const turno = turnoRed(red);
+  return redesOrdenadas(redes).filter(r => turnoRed(r) === turno).findIndex(r => r.id === red.id) + 1;
+}
+
+// "1ª red de mañana", "2ª red de tarde"...
+function nombreRed(red, redes) {
+  const turno = TURNOS.find(t => t.id === turnoRed(red));
+  return `${ordinalEnTurno(red, redes)}ª red ${turno.texto}`;
+}
+
 function capacidadRed(_red) {
   return CAPACIDAD_RED;
 }
@@ -149,8 +185,8 @@ function huecoPara(red, p, excluirId) {
 // entera; si no, cualquier otra en la que quepa entera; si no, la que le
 // deje entrar antes (entrada parcial). null = a la lista de espera.
 function elegirRed(redes, p, redPreferidaId) {
-  const orden = [...redes].sort((a, b) =>
-    (a.id === redPreferidaId ? -1 : 0) - (b.id === redPreferidaId ? -1 : 0) || a.numero - b.numero);
+  const ordenadas = redesOrdenadas(redes);
+  const orden = [...ordenadas.filter(r => r.id === redPreferidaId), ...ordenadas.filter(r => r.id !== redPreferidaId)];
   for (const red of orden) {
     const h = huecoPara(red, p);
     if (h && h.desde == null) return { redId: red.id, desde: null };
@@ -172,7 +208,7 @@ function conDesde(p, desde) {
 // Reacomoda tras cualquier cambio (alguien se va, cambia horas, nueva red):
 // por orden de apuntado, quien entró a medias intenta adelantar su entrada y
 // quien está en espera intenta entrar. Nunca se saca a nadie.
-// Devuelve { lista, promovidos: [{nombre, redNumero, desde}] }.
+// Devuelve { lista, promovidos: [{nombre, redId, desde}] }.
 function reacomodar(lista) {
   let redes = lista.redes.map(r => ({ ...r, jugadores: r.jugadores.slice() }));
   let espera = (lista.espera || []).slice();
@@ -197,7 +233,7 @@ function reacomodar(lista) {
         const { redPreferida, ...limpio } = c.p;
         red.jugadores.push(conDesde(limpio, sitio.desde));
         espera = espera.filter(x => x.id !== c.p.id);
-        promovidos.push({ nombre: c.p.nombre, redNumero: red.numero, desde: sitio.desde });
+        promovidos.push({ nombre: c.p.nombre, redId: red.id, desde: sitio.desde });
       }
     }
   }
@@ -291,7 +327,7 @@ function pasarPersona(lista, origenId, destinoId, personaId, ini, fin) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    CAPACIDAD_RED, MINIMO_RED, aMin, aHora, ventanaRed, tieneHorario, intervaloDeseado,
+    CAPACIDAD_RED, MINIMO_RED, TURNOS, turnoRed, redesOrdenadas, nombreRed, aMin, aHora, ventanaRed, tieneHorario, intervaloDeseado,
     intervaloOcupado, ocupacionMaxima, cabe, tramosRed, redLlena, primeraHoraConGente,
     huecoPara, elegirRed, reacomodar, sugerenciasJuntar, pasarPersona
   };

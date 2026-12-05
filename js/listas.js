@@ -80,10 +80,19 @@ function closeNewRedModal() {
 }
 
 // Texto para avisar de quién ha entrado desde la lista de espera.
-function textoPromovidos(promovidos, redFija) {
+// Nombre de una red para los mensajes: "la 1ª red de mañana" (o "la red" en
+// las sedes de red fija, que solo tienen una).
+function etiquetaRed(fecha, red, redes) {
+  if (!red) return 'esta red';
+  if (infoSede(fecha).redFija) return 'la red';
+  return `la ${nombreRed(red, redes || (getLista(fecha) || {}).redes || [red])}`;
+}
+
+function textoPromovidos(fecha, promovidos) {
   if (!promovidos.length) return '';
+  const redes = (getLista(fecha) || {}).redes || [];
   return ' ' + promovidos.map(p => {
-    const red = redFija ? 'la red' : `la ${p.redNumero}ª red`;
+    const red = etiquetaRed(fecha, redes.find(r => r.id === p.redId), redes);
     return `✅ ${p.nombre} entra en ${red}${p.desde ? ` desde las ${p.desde}` : ''}.`;
   }).join(' ');
 }
@@ -105,10 +114,12 @@ async function confirmNewRed() {
   }
 
   let nuevoNumero = 0;
+  let nuevaId = null;
   let promovidos = [];
   await updateLista(fecha, prev => {
     nuevoNumero = prev.redes.length + 1;
     const nuevaRed = newRed(nuevoNumero, horaInicio, horaFin);
+    nuevaId = nuevaRed.id;
     nuevaRed.materiales.balon = balon;
     nuevaRed.materiales.lineas = lineas;
     nuevaRed.materiales.red = nombre;
@@ -123,12 +134,15 @@ async function confirmNewRed() {
     promovidos = r.promovidos;
     return {
       ...r.lista,
-      historial: agregarHistorial(prev.historial, `🏐 ${nombre} creó la ${nuevoNumero}ª red (${horaInicio}–${horaFin})`)
+      historial: agregarHistorial(prev.historial, `🏐 ${nombre} creó la ${nombreRed(nuevaRed, r.lista.redes)} (${horaInicio}–${horaFin})`)
     };
   });
 
   showNewRedModal = false;
-  showNotify(`🏐 Nueva ${nuevoNumero}ª red de ${horaInicio} a ${horaFin}, la lleva ${nombre}. ¡Apuntaos aquí! ${urlParaFecha(fecha)}${textoPromovidos(promovidos, false)}`);
+  const redes = (getLista(fecha) || {}).redes || [];
+  const creada = redes.find(r => r.id === nuevaId);
+  const titulo = creada ? nombreRed(creada, redes) : 'red';
+  showNotify(`🏐 Nueva ${titulo} (${horaInicio} a ${horaFin}), la lleva ${nombre}. ¡Apuntaos aquí! ${urlParaFecha(fecha)}${textoPromovidos(fecha, promovidos)}`);
 }
 
 // Cambiar el horario de una red. Quien quede fuera no se borra: se le marca
@@ -152,7 +166,7 @@ async function setHorarioRed(fecha, redId, campo, valor) {
     promovidos = r.promovidos;
     return r.lista;
   });
-  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
+  if (promovidos.length) showNotify(textoPromovidos(fecha, promovidos).trim());
 }
 
 function sendConvocatoria(fecha) {
@@ -170,7 +184,7 @@ function deleteRed(fecha, id) {
   if (infoSede(fecha).redFija) return; // la red de estas sedes no se borra
   const lista = getLista(fecha);
   const red = lista.redes.find(r => r.id === id);
-  const etiqueta = red ? `la ${red.numero}ª red` : 'esta red';
+  const etiqueta = etiquetaRed(fecha, red, lista.redes);
   if (!confirm(`¿Seguro que quieres borrar ${etiqueta}? Se perderán todos sus jugadores y lista de espera.`)) return;
   updateLista(fecha, prev => ({
     ...prev,
@@ -211,7 +225,7 @@ async function joinRed(fecha, redId, nombre, hora, horaFin) {
     if (sitio) {
       if (sitio.desde) entry.desde = sitio.desde;
       const red = prev.redes.find(r => r.id === sitio.redId);
-      resultado = { redNumero: red.numero, pedida: sitio.redId === redId, desde: sitio.desde };
+      resultado = { etiqueta: etiquetaRed(fecha, red, prev.redes), pedida: sitio.redId === redId, desde: sitio.desde };
       return {
         ...prev,
         redes: prev.redes.map(r => r.id === sitio.redId ? { ...r, jugadores: [...r.jugadores, entry] } : r)
@@ -221,14 +235,12 @@ async function joinRed(fecha, redId, nombre, hora, horaFin) {
     return { ...prev, espera: [...(prev.espera || []), { ...entry, redPreferida: redId }] };
   });
   if (!resultado) return;
-  const redFija = infoSede(fecha).redFija;
-  const etiqueta = n => redFija ? 'la red' : `la ${n}ª red`;
   if (resultado.espera) {
     alert(`A esa hora no hay hueco en ninguna red. ${nombre} queda en la lista de espera y entrará en cuanto se libere un sitio a su hora.`);
   } else if (resultado.desde) {
-    alert(`A las ${hora} ${etiqueta(resultado.redNumero)} está llena. ${nombre} entra desde las ${resultado.desde} (antes, en espera; si se libera un sitio antes, entra antes).`);
+    alert(`A las ${hora} ${resultado.etiqueta} está llena. ${nombre} entra desde las ${resultado.desde} (antes, en espera; si se libera un sitio antes, entra antes).`);
   } else if (!resultado.pedida) {
-    alert(`A esa hora esa red está llena, pero hay hueco en ${etiqueta(resultado.redNumero)}: ${nombre} queda apuntado ahí.`);
+    alert(`A esa hora esa red está llena, pero hay hueco en ${resultado.etiqueta}: ${nombre} queda apuntado ahí.`);
   }
 }
 
@@ -273,7 +285,7 @@ async function updateHoraJugador(fecha, redId, entryId, campo, nuevaHora) {
     return r.lista;
   });
   if (hueco.desde) alert(`A esa hora la red está llena: entras desde las ${hueco.desde}.`);
-  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
+  if (promovidos.length) showNotify(textoPromovidos(fecha, promovidos).trim());
 }
 
 function updateHora(fecha, redId, entryId, nuevaHora) {
@@ -300,7 +312,7 @@ async function updateHoraEsperaCampo(fecha, entryId, campo, nuevaHora) {
     promovidos = r.promovidos;
     return r.lista;
   });
-  if (promovidos.length) showNotify(textoPromovidos(promovidos, infoSede(fecha).redFija).trim());
+  if (promovidos.length) showNotify(textoPromovidos(fecha, promovidos).trim());
 }
 
 function updateHoraEspera(fecha, entryId, nuevaHora) {
@@ -330,7 +342,7 @@ async function pasarARed(fecha, origenId, destinoId, ini, fin, personaIds) {
     const r = reacomodar(lista);
     return {
       ...r.lista,
-      historial: agregarHistorial(prev.historial, `🔀 ${pasados.join(', ')} de la ${o.numero}ª a la ${d.numero}ª red de ${aHora(ini)} a ${aHora(fin)}`)
+      historial: agregarHistorial(prev.historial, `🔀 ${pasados.join(', ')} de ${etiquetaRed(fecha, o, prev.redes)} a ${etiquetaRed(fecha, d, prev.redes)} de ${aHora(ini)} a ${aHora(fin)}`)
     };
   });
   if (!pasados.length) alert('Ya no hay sitio en esa red para ese tramo.');
@@ -349,8 +361,8 @@ async function removeFromRed(fecha, redId, entryId) {
 
   const esPropia = persona && persona.owner === DEVICE_ID;
   const aviso = esPropia
-    ? `Para quitarte de la ${red.numero}ª red, escribe tu nombre exacto:`
-    : `Para quitar a ${nombre} de la ${red.numero}ª red, escribe su nombre exacto:`;
+    ? `Para quitarte de ${etiquetaRed(fecha, red, lista.redes)}, escribe tu nombre exacto:`
+    : `Para quitar a ${nombre} de ${etiquetaRed(fecha, red, lista.redes)}, escribe su nombre exacto:`;
   const escrito = prompt(aviso);
   if (escrito === null) return;
   if (escrito.trim() !== nombre.trim()) {
@@ -359,8 +371,8 @@ async function removeFromRed(fecha, redId, entryId) {
   }
 
   const textoHistorial = esPropia
-    ? `➖ ${nombre} se quitó de la ${red.numero}ª red`
-    : `➖ Se quitó a ${nombre} de la ${red.numero}ª red`;
+    ? `➖ ${nombre} se quitó de ${etiquetaRed(fecha, red, lista.redes)}`
+    : `➖ Se quitó a ${nombre} de ${etiquetaRed(fecha, red, lista.redes)}`;
 
   let promovidos = [];
   await updateLista(fecha, prev => {
@@ -372,8 +384,7 @@ async function removeFromRed(fecha, redId, entryId) {
     return { ...r.lista, historial: agregarHistorial(prev.historial, textoHistorial) };
   });
 
-  const etiquetaRed = infoSede(fecha).redFija ? 'la red' : `la ${red?.numero}ª red`;
-  showNotify(`❌ ${nombre} se ha quitado de ${etiquetaRed} del ${descripcionLista(fecha)}.${textoPromovidos(promovidos, infoSede(fecha).redFija)}`);
+  showNotify(`❌ ${nombre} se ha quitado de ${etiquetaRed(fecha, red, lista.redes)} del ${descripcionLista(fecha)}.${textoPromovidos(fecha, promovidos)}`);
 }
 
 function removeFromEspera(fecha, entryId) {
