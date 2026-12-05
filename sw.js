@@ -7,7 +7,7 @@
 // del CACHE ni de que el SW se reinstale. Los documentos HTML y las llamadas
 // a Firestore no se interceptan aquí, así que no interfiere con
 // RUTA_SECRETA/rutaValida() ni sirve datos desactualizados del torneo.
-const CACHE = 'volea-static-v11';
+const CACHE = 'volea-static-v12';
 const ASSETS = [
   'styles.css',
   'js/core.js',
@@ -29,7 +29,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -45,7 +45,9 @@ self.addEventListener('fetch', event => {
   const path = url.pathname.replace(/^\//, '');
   if (url.origin !== self.location.origin || !ASSETS.includes(path)) return;
   event.respondWith(
-    fetch(event.request)
+    // no-cache: el navegador siempre pregunta al servidor si hay versión nueva
+    // (si no ha cambiado responde 304 y no se descarga nada).
+    fetch(event.request, { cache: 'no-cache' })
       .then(res => {
         if (res && res.ok) {
           const copy = res.clone();
